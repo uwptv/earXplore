@@ -20,16 +20,16 @@ Models, per panel (.env or environment):
   LLM_API_URL, LLM_API_KEY as for screen_candidates.py.
 
 Usage:
-  python git_actions_scripts/categorise_studies.py proposed.csv --out categorised.csv
+  python git_actions_scripts/categorise_proposed.py proposed.csv --out categorised.csv
       -> categorised.csv (proposed rows + category columns) and categorised_review.csv
          (one line per study and column: value, evidence, flag)
-  python git_actions_scripts/categorise_studies.py --evaluate 14 --out eval.csv [--panels Interaction,Study]
+  python git_actions_scripts/categorise_proposed.py --evaluate 14 --out eval.csv [--panels Interaction,Study]
       -> categorise corpus studies whose text is in --work-dir and compare with data.csv
-  python git_actions_scripts/categorise_studies.py proposed.csv --show-prompt
-  python git_actions_scripts/categorise_studies.py --export-prompts toolbox_prompts
+  python git_actions_scripts/categorise_proposed.py proposed.csv --show-prompt
+  python git_actions_scripts/categorise_proposed.py --export-prompts toolbox_prompts
       -> one system prompt per panel to paste into the KI-Toolbox models (re-export
          after data.csv changed: the allowed values come from it)
-  python git_actions_scripts/categorise_studies.py --selfcheck
+  python git_actions_scripts/categorise_proposed.py --selfcheck
 """
 import argparse
 import json

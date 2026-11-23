@@ -216,7 +216,7 @@ def ask_llm(system, user, max_tokens=1000, model=None):
     """One chat completion against an OpenAI-compatible endpoint.
 
     system=None sends no system message, for a KI-Toolbox model that brings its own.
-    model overrides LLM_MODEL (categorise_studies.py uses one model per panel).
+    model overrides LLM_MODEL (categorise_proposed.py uses one model per panel).
     """
     messages = ([{'role': 'system', 'content': system}] if system else []) + [{'role': 'user', 'content': user}]
     for _ in range(4):

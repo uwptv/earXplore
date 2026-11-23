@@ -224,9 +224,9 @@ Use the Jupyter notebooks in `computation_notebooks/`:
 | `database_similarity.ipynb` | `datasets/database_similarity/normalized_database_similarity.csv` |
 | `abstract_similarity.ipynb` | `datasets/abstract_similarity/data_with_embeddings.csv` + normalized similarity CSV (requires `GEMINI_API_KEY`) |
 | `author_connections_timeline.ipynb` | `datasets/interconnections/coauthor_matrix.csv` |
-| `grobid_citations_metadata.ipynb` | `datasets/interconnections/citation_matrix.csv` (requires a running [GROBID](https://grobid.readthedocs.io/en/latest/Run-Grobid/) Docker instance) |
+| `grobid_citations_metadata.ipynb` | `datasets/interconnections/citation_matrix_initial.csv` (the original GROBID-based matrix; no longer used, requires a running [GROBID](https://grobid.readthedocs.io/en/latest/Run-Grobid/) Docker instance) |
 
-> **Note:** The citation matrix is only produced by the GROBID notebook; the automated scripts do not update it. If no citation matrix is present, the Timeline View falls back to an all-zero matrix.
+> **Note:** The citation matrix is built by the update script below from the reference lists in [OpenAlex](https://openalex.org/) (`referenced_works`); no PDFs, GROBID or manual matching are needed. Studies without a DOI or without a reference list in OpenAlex get no outgoing links. If no citation matrix is present, the Timeline View falls back to an all-zero matrix.
 
 ### Incremental update (new studies added to an existing deployment)
 
@@ -241,6 +241,7 @@ This script updates:
 - database similarity (`datasets/database_similarity/normalized_database_similarity.csv`)
 - abstract embeddings + similarity (`datasets/abstract_similarity/data_with_embeddings.csv`, `datasets/abstract_similarity/abstract_similarity.csv`, `datasets/abstract_similarity/normalized_abstract_similarity.csv`)
 - coauthor matrix (`datasets/interconnections/coauthor_matrix.csv`)
+- citation matrix (`datasets/interconnections/citation_matrix.csv`), rebuilt from OpenAlex reference lists (`OPENALEX_API_KEY` optional)
 
 ### Automated (GitHub Actions)
 

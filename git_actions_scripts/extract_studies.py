@@ -5,8 +5,9 @@ This part (2.1 + 2.2) needs no LLM:
                 ID, Main Author, Year, Title, Authors, Abstract, Keywords, Study Link
                 and a BibTeX entry in the style of datasets/bibtexs.bib
   2.2 full text the PDF from your own folder (--pdf-dir, checked first) or an
-                open-access copy listed by OpenAlex; text via pypdf, reference
-                list cut off
+                open-access copy listed by OpenAlex, only published versions or
+                accepted manuscripts, never preprints (arXiv, submittedVersion);
+                text via pypdf, reference list cut off
 
 Usage:
   python git_actions_scripts/extract_studies.py dois.txt --out proposed.csv
@@ -218,11 +219,16 @@ def build_entry(study_id, doi, crossref, openalex, publisher=None, text='', know
 
 # --- 2.2 PDF and full text ----------------------------------------------------
 
+PEER_REVIEWED = {'publishedVersion', 'acceptedVersion'}  # OpenAlex calls preprints submittedVersion
+
+
 def pdf_urls(openalex):
-    """Open-access PDF links listed by OpenAlex, best first."""
-    best = (openalex.get('best_oa_location') or {}).get('pdf_url')
-    others = [loc.get('pdf_url') for loc in openalex.get('locations') or []]
-    return list(dict.fromkeys(u for u in [best, *others] if u))
+    """Open-access PDF links listed by OpenAlex, best first. Preprints are never used:
+    only published versions and accepted manuscripts, and nothing from arXiv."""
+    locations = [openalex.get('best_oa_location') or {}, *(openalex.get('locations') or [])]
+    return list(dict.fromkeys(
+        loc['pdf_url'] for loc in locations
+        if loc.get('pdf_url') and loc.get('version') in PEER_REVIEWED and 'arxiv.org' not in loc['pdf_url']))
 
 
 def get_pdf(doi, openalex, pdf_dir, work_dir):
@@ -295,8 +301,6 @@ def extract(dois, pdf_dir='pdfs', work_dir='extraction_work'):
             flags.append(source)
         elif len(text) < 5000:
             flags.append('very little text extracted (scanned PDF?)')
-        if 'arxiv.org' in source:
-            flags.append('PDF is the arXiv preprint, may differ from the published version')
 
         rows.append({**row, 'doi': doi, 'pdf': pdf, 'pdf_source': source if pdf else '',
                      'text_chars': len(text), 'flags': '; '.join(flags)})
@@ -355,7 +359,12 @@ def selfcheck():
 
     text = 'Intro\nResults\nREFERENCES\n[1] A. Author ...\nAppendix\nReferences\n[2] B.'
     assert strip_references(text) == 'Intro\nResults\nREFERENCES\n[1] A. Author ...\nAppendix\n'
-    assert pdf_urls({'best_oa_location': {'pdf_url': 'a'}, 'locations': [{'pdf_url': 'a'}, {'pdf_url': 'b'}, {}]}) == ['a', 'b']
+    published = {'pdf_url': 'a', 'version': 'publishedVersion'}
+    assert pdf_urls({'best_oa_location': published, 'locations': [
+        published, {'pdf_url': 'b', 'version': 'acceptedVersion'}, {},
+        {'pdf_url': 'c', 'version': 'submittedVersion'},                      # preprint
+        {'pdf_url': 'https://arxiv.org/pdf/1', 'version': 'acceptedVersion'},  # arXiv, whatever the label
+        {'pdf_url': 'd'}]}) == ['a', 'b']                                     # version unknown
     print('self-check ok')
 
 

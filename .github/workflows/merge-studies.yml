@@ -1,0 +1,62 @@
+# Step 3: once the supervisor adds the label "ready" to a review PR from step 2,
+# the studies in datasets/candidates/accepted/ are checked and merged into data.csv and
+# bibtexs.bib on the PR branch. Merging the PR then starts update-matrices.yml.
+name: Merge Reviewed Studies
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: write       # commit data.csv and bibtexs.bib to the PR branch
+  pull-requests: write  # comment and remove the label
+
+jobs:
+  merge:
+    if: github.event.label.name == 'ready'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      ACCEPTED: datasets/candidates/accepted
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout the PR branch
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.head_ref }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r .github/workflows/requirements_weekly_candidates.txt pypdf==6.21.4
+
+      # On a refused merge: comment the reasons and take the label off, so it can be added again after the fix
+      - name: Check and merge into data.csv and bibtexs.bib
+        run: |
+          if [ ! -f "$ACCEPTED/categorised.csv" ]; then
+            gh pr comment "$PR" --body "Nothing to merge: \`$ACCEPTED/categorised.csv\` is not in this PR (already merged?)."
+            exit 0
+          fi
+          if ! python git_actions_scripts/merge_studies.py "$ACCEPTED/categorised.csv" "$ACCEPTED/proposed.bib" \
+               --report merge_report.md 2> merge_errors.txt; then
+            { echo "**Merge refused**, nothing was changed. Fix the points below in \`$ACCEPTED/categorised.csv\`, then add the label \`ready\` again."
+              echo; echo '```'; cat merge_errors.txt; echo '```'; } > comment.md
+            gh pr comment "$PR" --body-file comment.md
+            gh pr edit "$PR" --remove-label ready
+            exit 1
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git rm -r -f -q "$ACCEPTED"
+          git add datasets/data.csv datasets/bibtexs.bib
+          git commit -m "Merge the reviewed studies of PR #$PR into data.csv and bibtexs.bib"
+          git push
+          { echo "**Merged into data.csv and bibtexs.bib.** Check the diff under Files changed, then merge this PR;"
+            echo "the similarity, co-author and citation matrices are updated after the merge."
+            echo; cat merge_report.md; } > comment.md
+          gh pr comment "$PR" --body-file comment.md

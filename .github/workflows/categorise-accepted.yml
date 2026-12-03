@@ -1,0 +1,97 @@
+# Step 2: once the supervisor adds the label "accepted" to a candidate issue, the ticked
+# papers get their metadata, full text (open-access PDFs only) and categories, and a
+# pull request with datasets/candidates/accepted/ is opened for the review.
+name: Categorise Accepted Candidates
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: write       # push the branch with the categorised studies
+  issues: write         # comment on the candidate issue
+  pull-requests: write  # open the review PR
+
+concurrency: categorise-accepted  # new IDs are numbered from data.csv: one batch at a time
+
+jobs:
+  categorise:
+    if: github.event.label.name == 'accepted'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      ISSUE: ${{ github.event.issue.number }}
+      BRANCH: new-studies-issue-${{ github.event.issue.number }}
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r .github/workflows/requirements_weekly_candidates.txt pypdf==6.21.4
+
+      # The issue text is read from GitHub's event file, never pasted into the shell
+      - name: Read the ticked papers
+        id: ticked
+        run: |
+          python git_actions_scripts/candidate_issue.py --ticked "$GITHUB_EVENT_PATH" --out dois.txt
+          if [ -f dois.txt ]; then echo "found=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          gh issue comment "$ISSUE" --body "No paper is ticked in this issue. Tick the papers to include, then add the label \`accepted\` again."
+          gh issue edit "$ISSUE" --remove-label accepted
+
+      - name: Extract metadata and full texts
+        if: steps.ticked.outputs.found == 'true'
+        run: python git_actions_scripts/extract_studies.py dois.txt --out proposed.csv
+        env:
+          OPENALEX_API_KEY: ${{ secrets.OPENALEX_API_KEY }}
+          IEEE_API_KEY: ${{ secrets.IEEE_API_KEY }}
+          SPRINGER_API_KEY: ${{ secrets.SPRINGER_API_KEY }}
+
+      # LLM_MODEL (the screening model) is deliberately not passed: it brings its own prompt
+      - name: Categorise with the LLM
+        if: steps.ticked.outputs.found == 'true'
+        run: python git_actions_scripts/categorise_proposed.py proposed.csv --out categorised.csv
+        env:
+          LLM_API_URL: ${{ secrets.LLM_API_URL }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_MODEL_CATEGORISATION: ${{ vars.LLM_MODEL_CATEGORISATION }}
+          LLM_MODEL_INTERACTION: ${{ vars.LLM_MODEL_INTERACTION }}
+          LLM_MODEL_PERFORMANCE: ${{ vars.LLM_MODEL_PERFORMANCE }}
+          LLM_MODEL_SENSING: ${{ vars.LLM_MODEL_SENSING }}
+          LLM_MODEL_STUDY: ${{ vars.LLM_MODEL_STUDY }}
+          LLM_MODEL_DEVICE: ${{ vars.LLM_MODEL_DEVICE }}
+          LLM_MODEL_MOTIVATIONS: ${{ vars.LLM_MODEL_MOTIVATIONS }}
+
+      # Evidence quotes come from the papers, so the list is a download, not a commit
+      - name: Upload the review list
+        if: steps.ticked.outputs.found == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: review-issue-${{ github.event.issue.number }}
+          path: categorised_review.csv
+          retention-days: 30
+
+      - name: Open the review pull request
+        if: steps.ticked.outputs.found == 'true'
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git switch -c "$BRANCH"
+          mkdir -p datasets/candidates/accepted
+          cp categorised.csv proposed.bib datasets/candidates/accepted/
+          git add datasets/candidates/accepted
+          git commit -m "Categorised studies from issue #$ISSUE"
+          git push --force origin "$BRANCH"  # the branch belongs to this workflow; a rerun replaces it
+          python git_actions_scripts/candidate_issue.py --pr-body categorised.csv --issue "$ISSUE" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --out pr.md
+          gh label create ready --color 0e8a16 --description "Reviewed, merge into the database" --force
+          gh pr create --base "${{ github.event.repository.default_branch }}" --head "$BRANCH" \
+            --title "New studies from #$ISSUE" --body-file pr.md \
+            || gh pr edit "$BRANCH" --body-file pr.md  # PR already open from an earlier run
+          gh issue comment "$ISSUE" --body "Categorised: $(gh pr view "$BRANCH" --json url --jq .url)"

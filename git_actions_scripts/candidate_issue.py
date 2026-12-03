@@ -1,22 +1,29 @@
-"""Step 1.5 of the update pipeline: turn screened.csv into the text of a GitHub issue.
+"""The GitHub texts of the update pipeline: the candidate issue and the review PR.
 
-The issue lists every candidate as a checkbox, grouped by the LLM's decision
-(include, unsure, exclude). The supervisor ticks the papers to include; step 2
-reads the ticked DOIs back from the issue (see ticked_dois).
+Step 1.5: screened.csv -> issue text. Every candidate is a checkbox, grouped by the
+LLM's decision (include, unsure, exclude); the supervisor ticks the papers to include.
+Step 2:   the ticked DOIs back out of the issue (GitHub's event file), and the text
+of the pull request that carries the categorised studies.
 
 Usage:
   python git_actions_scripts/candidate_issue.py screened.csv --out issue.md
+  python git_actions_scripts/candidate_issue.py --ticked "$GITHUB_EVENT_PATH" --out dois.txt
+  python git_actions_scripts/candidate_issue.py --pr-body categorised.csv --issue 7 --run-url URL --out pr.md
   python git_actions_scripts/candidate_issue.py --selfcheck
 
-Writes nothing when screened.csv has no candidates, so the workflow can skip the issue.
+Writes nothing when screened.csv has no candidates or no box is ticked, so the
+workflow can skip the next steps.
 """
 import argparse
+import json
+import os
 import re
 
 import pandas as pd
 
 GROUPS = [('include', 'Include'), ('unsure', 'Unsure'), ('exclude', 'Exclude')]
 MAX_BODY = 60000  # GitHub allows 65536 characters per issue body
+NO_TEXT = r'^no full text, only title and abstract(; )?'  # categorise_proposed.py's flag
 DOI_LINK = re.compile(r'^\s*- \[[xX]\] .*?\(https://doi\.org/([^)\s]+)\)', re.M)
 
 
@@ -64,7 +71,33 @@ def render(df):
 
 def ticked_dois(issue_body):
     """The DOIs of the ticked checkboxes, for step 2."""
-    return [doi.lower() for doi in DOI_LINK.findall(issue_body)]
+    return list(dict.fromkeys(doi.lower() for doi in DOI_LINK.findall(issue_body or '')))
+
+
+def pr_body(categorised, review, issue, run_url):
+    """Text of the PR with the categorised studies: what to check and how to go on."""
+    # "no full text" is on every field of a study without PDF; the Extraction column says that once
+    flags = review['flag'].str.replace(NO_TEXT, '', regex=True) if len(review) else pd.Series(dtype=str)
+    flagged = review[flags != ''].groupby('ID').size() if len(review) else pd.Series(dtype=int)
+    lines = [f'{len(categorised)} studies ticked in #{issue}, with metadata and categories filled in automatically.',
+             '',
+             '| ID | Study | Flagged fields | Extraction |',
+             '|---|---|---|---|']
+    for _, row in categorised.iterrows():
+        lines.append(f'| {row["ID"]} | [{esc(row["Title"])}](https://doi.org/{row["doi"]}) '
+                     f'| {flagged.get(row["ID"], 0)} '
+                     f'| {esc(re.sub(r", save it as \S+", "", row.get("flags", ""))) or "ok"} |')
+    lines += ['',
+              '**How to review**',
+              f'1. Download `review-issue-{issue}` from the [workflow run]({run_url}) (bottom of the page): '
+              'one line per field with the value, the evidence quote from the paper and why it was flagged.',
+              '2. Correct values in `datasets/candidates/accepted/categorised.csv` '
+              '(Files changed → ⋯ → Edit file), and delete the rows of studies that should not go in.',
+              '3. Add the label **`ready`** to this PR. The studies are then merged into data.csv and bibtexs.bib.',
+              '',
+              'Studies without full text ("no open-access PDF" in Extraction) were categorised from title and abstract only, '
+              'so check them more closely.']
+    return '\n'.join(lines) + '\n'
 
 
 def selfcheck():
@@ -85,15 +118,51 @@ def selfcheck():
     ticked = text.replace('- [ ] **Ear', '- [x] **Ear').replace('- [ ] **Hearing', '- [X] **Hearing')
     assert ticked_dois(ticked) == ['10.1145/1', '10.1145/2']
     assert len(render(pd.concat([df] * 400))) <= MAX_BODY
+    assert ticked_dois(ticked + ticked) == ['10.1145/1', '10.1145/2'] and ticked_dois(None) == []
+
+    categorised = pd.DataFrame([
+        dict(ID='142', Title='Ear Taps', doi='10.1145/1', flags=''),
+        dict(ID='143', Title='Hearing', doi='10.1145/2',
+             flags='no open-access PDF downloadable, save it as pdfs/10.1145_2.pdf')])
+    review = pd.DataFrame([dict(ID='142', flag='new value: X'), dict(ID='142', flag=''),
+                           dict(ID='142', flag='quote not found'),
+                           dict(ID='143', flag='no full text, only title and abstract'),
+                           dict(ID='143', flag='no full text, only title and abstract; new value: Y')])
+    text = pr_body(categorised, review, 7, 'https://run')
+    assert '| 142 | [Ear Taps](https://doi.org/10.1145/1) | 2 | ok |' in text
+    assert '| 143 | [Hearing](https://doi.org/10.1145/2) | 1 | no open-access PDF downloadable |' in text, text
+    assert 'review-issue-7' in text and '(https://run)' in text
     print('self-check ok')
+
+
+def write(path, text):
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(text)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('screened', nargs='?', help='screened.csv from screen_candidates.py')
     parser.add_argument('--out', default='issue.md')
+    parser.add_argument('--ticked', metavar='EVENT_JSON', help='write the ticked DOIs of the labelled issue')
+    parser.add_argument('--pr-body', metavar='CATEGORISED_CSV', help='write the PR text (needs <name>_review.csv)')
+    parser.add_argument('--run-url', default='', help='link to the workflow run, for --pr-body')
+    parser.add_argument('--issue', default='?', help='number of the candidate issue, for --pr-body')
     parser.add_argument('--selfcheck', action='store_true')
     args = parser.parse_args()
+
+    if args.ticked:
+        with open(args.ticked, encoding='utf-8') as f:
+            dois = ticked_dois(json.load(f)['issue']['body'])
+        if dois:
+            write(args.out, '\n'.join(dois) + '\n')
+        print(f'{len(dois)} ticked papers')
+        raise SystemExit
+    if args.pr_body:
+        rows = pd.read_csv(args.pr_body, dtype=str, keep_default_na=False)
+        review = pd.read_csv(os.path.splitext(args.pr_body)[0] + '_review.csv', dtype=str, keep_default_na=False)
+        write(args.out, pr_body(rows, review, args.issue, args.run_url))
+        raise SystemExit
     if args.selfcheck or not args.screened:
         selfcheck()
         raise SystemExit

@@ -46,7 +46,6 @@ sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 import extract_studies as extract  # noqa: E402  (text file names)
 import screen_candidates as screen  # noqa: E402  (LLM call, similar-study finder)
-import evaluate_extraction  # noqa: E402  (scores against data.csv)
 
 load_dotenv()
 
@@ -409,6 +408,7 @@ def categorise(studies, work_dir, data, llm=screen.ask_llm, panels=tuple(PANELS)
 
 def evaluate(n, work_dir, out, panels):
     """Categorise n corpus studies that have a full text and compare with data.csv."""
+    import evaluate_extraction  # local tool in the repo root, only needed here (not in the workflows)
     data = pd.read_csv(DATA_PATH, dtype=str, keep_default_na=False)
     dois = {sid: doi for sid, (doi, _) in screen.search.load_corpus().items()}
     data = data.assign(doi=data.ID.map(dois).fillna(''))

@@ -84,9 +84,9 @@ def pr_body(categorised, review, issue, run_url):
              '| ID | Study | Flagged fields | Extraction |',
              '|---|---|---|---|']
     for _, row in categorised.iterrows():
+        extraction = esc(re.sub(r', save it as \S+', '', row.get('flags', ''))) or 'ok'
         lines.append(f'| {row["ID"]} | [{esc(row["Title"])}](https://doi.org/{row["doi"]}) '
-                     f'| {flagged.get(row["ID"], 0)} '
-                     f'| {esc(re.sub(r", save it as \S+", "", row.get("flags", ""))) or "ok"} |')
+                     f'| {flagged.get(row["ID"], 0)} | {extraction} |')
     lines += ['',
               '**How to review**',
               f'1. Download `review-issue-{issue}` from the [workflow run]({run_url}) (bottom of the page): '

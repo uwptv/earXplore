@@ -3,6 +3,7 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
+import sys
 import numpy as np
 import pandas as pd
 import re
@@ -13,6 +14,9 @@ from google.genai import types
 
 import time
 from sklearn.metrics.pairwise import cosine_similarity
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+from bibtex_metadata import load_bibtex_metadata  # noqa: E402  (the app's parser, without Flask)
 
 
 df = pd.read_csv('datasets/data.csv')
@@ -288,9 +292,9 @@ def convert_string_to_list(embedding_str):
     
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-client = genai.Client(api_key=GEMINI_API_KEY)
-
 def get_gemini_embeddings(abstract):
+    # created here, so GEMINI_API_KEY is only needed when there are new abstracts to embed
+    client = genai.Client(api_key=GEMINI_API_KEY)
     result = client.models.embed_content(
         model="gemini-embedding-001",
         contents=abstract,
@@ -300,7 +304,7 @@ def get_gemini_embeddings(abstract):
         raise ValueError("No embeddings returned from API.")
     return result.embeddings[0].values
 
-abstract_embeddings_df = pd.read_csv('datasets/abstract_similarity/data_with_embeddings.csv')
+abstract_embeddings_df = pd.read_csv('datasets/abstract_similarity/data_with_embeddings.csv', index_col=0)
 abstract_embeddings_df['Gemini-Embedding'] = abstract_embeddings_df['Gemini-Embedding'].apply(convert_string_to_list)
 ids_with_embeddings = abstract_embeddings_df['ID'].to_numpy(dtype=int)
 dataset_ids = df['ID'].to_numpy(dtype=int)
@@ -349,7 +353,11 @@ normalized_similarity_df.to_csv('datasets/abstract_similarity/normalized_abstrac
 
 
 ## Author Connection Update
+# Same priority as the app: BibTeX authors first, data.csv only where the BibTeX has none
+bibtex_authors = {int(i): row['Authors'] for i, row in load_bibtex_metadata('datasets/bibtexs.bib').items()
+                  if 'Authors' in row}
 df_id_authors = df[['ID', 'Authors']].copy()
+df_id_authors['Authors'] = df_id_authors['ID'].map(bibtex_authors).fillna(df_id_authors['Authors'])
 
 # Build exact co-author matrix from comma-separated author strings
 ids = df_id_authors['ID'].to_numpy(dtype=int)

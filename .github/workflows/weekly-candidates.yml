@@ -1,0 +1,74 @@
+# Step 1: find new studies, screen them with the LLM and open an issue for the review.
+# The supervisor ticks the papers to include in the issue and adds the label "accepted".
+name: Weekly Candidates
+
+on:
+  schedule:
+    - cron: '0 5 * * 1'  # Mondays 05:00 UTC
+  # "Run workflow" button in the Actions tab (only shown for workflows on the default branch)
+  workflow_dispatch:
+    inputs:
+      since:
+        description: 'Search from this date (YYYY-MM-DD). Empty = 30 days ago; papers already shown are skipped.'
+        required: false
+
+permissions:
+  contents: write  # commit datasets/candidates/seen.csv
+  issues: write    # open the review issue
+
+concurrency: weekly-candidates  # two runs at once would show the same papers twice
+
+jobs:
+  candidates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r .github/workflows/requirements_weekly_candidates.txt
+
+      # A source whose key is not set is skipped; a failing source does not stop the others
+      - name: Search ACM (via OpenAlex), IEEE Xplore and Springer
+        run: python git_actions_scripts/search_candidates.py ${SINCE:+--since "$SINCE"} --out candidates.csv
+        env:
+          SINCE: ${{ inputs.since }}
+          OPENALEX_API_KEY: ${{ secrets.OPENALEX_API_KEY }}
+          IEEE_API_KEY: ${{ secrets.IEEE_API_KEY }}
+          SPRINGER_API_KEY: ${{ secrets.SPRINGER_API_KEY }}
+
+      # LLM_MODEL is a KI-Toolbox model with its own system prompt, hence --no-system-prompt
+      - name: Screen with the LLM
+        run: |
+          if [ "$(wc -l < candidates.csv)" -le 1 ]; then echo "No new candidates"; exit 0; fi
+          python git_actions_scripts/screen_candidates.py candidates.csv --no-system-prompt --out screened.csv
+        env:
+          LLM_API_URL: ${{ secrets.LLM_API_URL }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_MODEL: ${{ vars.LLM_MODEL }}
+
+      - name: Open the review issue
+        run: |
+          if [ ! -f screened.csv ]; then exit 0; fi
+          python git_actions_scripts/candidate_issue.py screened.csv --out issue.md
+          gh label create candidates --color 1d76db --description "Weekly candidate list" --force
+          gh issue create --title "New candidates $(date +%F)" --body-file issue.md --label candidates
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      # Only after the issue exists, so a failed run shows the same papers again next time
+      - name: Remember the papers shown
+        run: |
+          python -c "import sys; sys.path.insert(0, 'git_actions_scripts'); import pandas as pd, search_candidates as s; s.update_seen(pd.read_csv('candidates.csv', dtype=str, keep_default_na=False))"
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add datasets/candidates/seen.csv
+          git diff --cached --quiet || git commit -m "Weekly candidates: remember the papers shown"
+          git push
